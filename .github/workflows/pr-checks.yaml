@@ -1,0 +1,40 @@
+name: PR Checks
+
+# Builds the images that cloudbuild.yaml publishes on master pushes, without
+# logging in or pushing anything, and checks each contains a sensor binary.
+on:
+  pull_request:
+    branches:
+      - master
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Sensor Images
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Build centos image (no push)
+        run: docker build -f ./centos/Dockerfile -t sensor:centos .
+
+      - name: Build alpine image (no push)
+        run: docker build -f ./alpine/Dockerfile -t sensor:alpine .
+
+      # The download must be an executable ELF, not an error page.
+      - name: Check the sensor binary in each image
+        run: |
+          for tag in centos alpine; do
+            magic="$(docker run --rm --entrypoint sh "sensor:$tag" -c 'test -x /lc/lc_sensor && head -c 4 /lc/lc_sensor | od -An -c | tr -d " "')"
+            echo "$tag: $magic"
+            test "$magic" = '177ELF'
+          done
